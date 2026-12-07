@@ -69,6 +69,12 @@ public class AimAssistMod implements ClientModInitializer {
 	private static UUID currentTarget;
 	private static long engageStart;
 	private static boolean applying;
+
+	// debug (/aimassist debug): shows on the action bar why the assist did or did not act
+	private static boolean debug;
+	private static long calls;
+	private static String reason = "-";
+	private static int dbgPlayers, dbgRange, dbgFov, dbgSight, dbgTick;
 	private static final double[] pullOut = new double[2];
 	private static final double[] errOut = new double[2];
 
@@ -83,11 +89,19 @@ public class AimAssistMod implements ClientModInitializer {
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
 			while (toggleKey.wasPressed()) toggle(mc);
 			trackVelocities(mc);
+			if (debug && mc.player != null && ++dbgTick % 5 == 0) {
+				mc.player.sendMessage(Text.literal("AA calls=" + calls + " | " + reason), true);
+			}
 		});
 
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, registry) -> dispatcher.register(
 			ClientCommandManager.literal("aimassist")
 				.then(ClientCommandManager.literal("toggle").executes(c -> { toggle(MinecraftClient.getInstance()); return 1; }))
+				.then(ClientCommandManager.literal("debug").executes(c -> {
+					debug = !debug; calls = 0; reason = "-";
+					c.getSource().sendFeedback(Text.literal("AimAssist debug: " + (debug ? "ON" : "OFF")));
+					return 1;
+				}))
 				.then(ClientCommandManager.literal("status").executes(c -> {
 					c.getSource().sendFeedback(Text.literal(String.format(
 						"AimAssist %s | range %.0f | strength %.2f | speed %.1f | fov %.0f | aim %s | weapons only %s",
@@ -166,20 +180,26 @@ public class AimAssistMod implements ClientModInitializer {
 
 	/** Called by EntityMixin after every vanilla mouse-look of the local player. */
 	public static void onMouseLook(ClientPlayerEntity me, double cursorDx, double cursorDy) {
-		if (applying || !cfg.enabled) return;
+		if (applying) return;
+		calls++;
+		if (!cfg.enabled) { reason = "assist is OFF"; return; }
 		MinecraftClient mc = MinecraftClient.getInstance();
-		if (mc.world == null || mc.currentScreen != null || !me.isAlive() || me.isSpectator()) return;
+		if (mc.world == null || mc.currentScreen != null || !me.isAlive() || me.isSpectator()) { reason = "screen open / dead / spectator"; return; }
 
 		double uYaw = cursorDx * LOOK_SCALE, uPitch = cursorDy * LOOK_SCALE;
-		if (Math.hypot(uYaw, uPitch) < AimMath.MIN_USER_STEP) return;      // no mouse input => no assist
-		if (cfg.weaponsOnly && !holdingWeapon(me.getMainHandStack())) return;
+		if (Math.hypot(uYaw, uPitch) < AimMath.MIN_USER_STEP) { reason = "no mouse input"; return; }  // no mouse input => no assist
+		if (cfg.weaponsOnly && !holdingWeapon(me.getMainHandStack())) { reason = "no weapon in hand"; return; }
 
 		double fovHalf = cfg.fov / 2.0;
-		if (!selectTarget(mc, me, fovHalf)) return;
+		if (!selectTarget(mc, me, fovHalf)) {
+			reason = "no target: players " + dbgPlayers + ", in range " + dbgRange + ", in fov " + dbgFov + ", visible " + dbgSight;
+			return;
+		}
 
 		double engage = AimMath.smoothstep(0, 1, (System.nanoTime() - engageStart) / engageNanos());
 		AimMath.pull(uYaw, uPitch, errOut[0], errOut[1], cfg.strength, fovHalf, cfg.vertical, engage, gapShare(), pullOut);
-		if (pullOut[0] == 0 && pullOut[1] == 0) return;
+		if (pullOut[0] == 0 && pullOut[1] == 0) { reason = "target found, pull 0 (moving away / near center)"; return; }
+		reason = "ASSISTING";
 
 		// Re-enter vanilla look code so lastYaw/lastPitch (render interpolation) stay consistent.
 		applying = true;
@@ -189,6 +209,7 @@ public class AimAssistMod implements ClientModInitializer {
 
 	/** Picks the target closest to the crosshair; keeps the current one unless another is clearly closer. */
 	private static boolean selectTarget(MinecraftClient mc, ClientPlayerEntity me, double fovHalf) {
+		dbgPlayers = dbgRange = dbgFov = dbgSight = 0;
 		Vec3d eye = me.getEyePos();
 		double maxRange = Math.min(cfg.range, MAX_RANGE);
 		AbstractClientPlayerEntity best = null, current = null;
@@ -197,7 +218,9 @@ public class AimAssistMod implements ClientModInitializer {
 
 		for (AbstractClientPlayerEntity p : mc.world.getPlayers()) {
 			if (p == me || !p.isAlive() || p.isSpectator()) continue;
+			dbgPlayers++;
 			if (me.distanceTo(p) > maxRange) continue;
+			dbgRange++;
 
 			Vec3d lead = velocity.getOrDefault(p.getUuid(), Vec3d.ZERO).multiply(LEAD_TICKS);
 			Vec3d base = switch (cfg.aim) {                                    // aim point: head / center / feet
@@ -213,7 +236,9 @@ public class AimAssistMod implements ClientModInitializer {
 			double ePitch = pitch - me.getPitch();
 			double angle = Math.hypot(eYaw, ePitch);
 			if (angle > fovHalf) continue;
+			dbgFov++;
 			if (!me.canSee(p)) continue;                                       // line of sight required
+			dbgSight++;
 
 			if (p.getUuid().equals(currentTarget)) { current = p; currentAngle = angle; curEy = eYaw; curEp = ePitch; }
 			if (angle < bestAngle) { best = p; bestAngle = angle; bestEy = eYaw; bestEp = ePitch; }
@@ -255,4 +280,4 @@ public class AimAssistMod implements ClientModInitializer {
 	private static void save() {
 		try { Files.writeString(FILE, GSON.toJson(cfg)); } catch (Exception e) { e.printStackTrace(); }
 	}
-                               }
+}
