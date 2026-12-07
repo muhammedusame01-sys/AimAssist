@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "aimassist",
+  "version": "${version}",
+  "name": "AimAssist",
+  "description": "Legit aim assist: only helps while you move the mouse toward a target.",
+  "environment": "client",
+  "entrypoints": { "client": ["dev.aimassist.AimAssistMod"] },
+  "mixins": ["aimassist.mixins.json"],
+  "depends": { "fabricloader": ">=0.16.0", "minecraft": "~1.21.11", "java": ">=21", "fabric-api": "*" }
+}
