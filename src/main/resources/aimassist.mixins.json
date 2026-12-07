@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.aimassist.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["EntityMixin"],
+  "injectors": { "defaultRequire": 1 }
+}
